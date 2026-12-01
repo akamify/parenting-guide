@@ -7,7 +7,7 @@ const guards=import(url(source('lib/requestGuard.js')));
 const display=import(url(source('lib/display.js')));
 const nextStub=url('export const NextResponse={json:(d,o={})=>new Response(JSON.stringify(d),{status:o.status||200,headers:{"Content-Type":"application/json"}})};');
 
-function mockedModule(file,mocks){let text=source(file);const modules={'./diagnostics':source('lib/diagnostics.js'),'../../lib/diagnostics':source('lib/diagnostics.js'),...mocks};for(const [name,body] of Object.entries(modules)){text=text.replace(new RegExp(`from ["']${name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}["']`,'g'),`from ${JSON.stringify(url(body))}`);}return import(url(text));}
+function mockedModule(file,mocks){let text=source(file);const modules={'./qstashConfig':source('lib/qstashConfig.js'),'./diagnostics':source('lib/diagnostics.js'),'../../lib/diagnostics':source('lib/diagnostics.js'),...mocks};for(const [name,body] of Object.entries(modules)){text=text.replace(new RegExp(`from ["']${name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}["']`,'g'),`from ${JSON.stringify(url(body))}`);}return import(url(text));}
 
 test('request parsing rejects malformed, array, wrong media type and oversized bodies',async()=>{
  const {readJson}=await guards;

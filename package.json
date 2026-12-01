@@ -10,6 +10,7 @@
     "lint": "eslint",
     "test": "node --test *.test.cjs",
     "check:production": "node scripts/check-production.cjs",
+    "check:qstash": "node scripts/check-qstash.cjs",
     "init:sheet": "node src/app/lib/initGoogleSheet.js"
   },
   "dependencies": {

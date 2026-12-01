@@ -17,6 +17,7 @@ export async function POST(req) {
       if (activeLead) return NextResponse.json({ success: false, message: "You are already registered for a webinar. Please wait until it is completed before submitting again." }, { status: 409 });
       const leadId = crypto.randomUUID();
       const registeredAt = new Date();
+      console.info("Reminder scheduler version", { version: "qstash-v2", commit: process.env.VERCEL_GIT_COMMIT_SHA || "local", leadId });
       const webinarDT = getNextWebinarDate(registeredAt);
       const meta = formatWebinarParts(webinarDT);
       const webinarISO = webinarDT.toISOString();
@@ -56,7 +57,7 @@ export async function POST(req) {
         console.error("WhatsApp reminders not scheduled", { leadId, reason: "missing-sheet-row-number" });
       }
       // The lead is saved. A notification outage must not invite duplicate registration.
-      return NextResponse.json({ success: true, message: "Registration saved.", webinar: { ...meta, webinarISO } });
+      return NextResponse.json({ success: true, message: "Registration saved.", webinar: { ...meta, webinarISO } }, { headers: { "X-Reminder-Scheduler-Version": "qstash-v2" } });
     }));
   } catch (error) {
     if (error.fieldErrors) return NextResponse.json({ success: false, message: error.message, fieldErrors: error.fieldErrors }, { status: 400 });
