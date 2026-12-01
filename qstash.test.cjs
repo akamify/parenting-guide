@@ -92,3 +92,30 @@ test("read-only preflight checks live key matching without publishing or display
     for (const name of ["QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY"]) assert.equal(output.includes(process.env[name]), false);
   } finally { state.restore(); process.exitCode = oldExitCode; }
 });
+
+test("reminder deduplication IDs satisfy QStash's format and remain stable across retries", async () => {
+  const state = isolate();
+  try {
+    process.env.QSTASH_TOKEN = "test-dedup-token";
+    const { publishScheduled } = await qstashModule;
+    const ids = [];
+    global.fetch = async (_url, options) => {
+      const id = options.headers["Upstash-Deduplication-Id"];
+      if (id.includes(":")) return new Response(JSON.stringify({ error: "DeduplicationId cannot contain ':'" }), { status: 400 });
+      assert.match(id, /^[a-f0-9]{64}$/);
+      ids.push(id);
+      return new Response(JSON.stringify({ messageId: "msg-valid-dedup" }));
+    };
+    const due = Math.floor(Date.now() / 1000) + 3600;
+    const args = { url: "https://www.parentingguide.in/api/qstash/", body: { leadId: "test-lead" }, notBeforeEpochSeconds: due };
+    for (const type of ["1day", "morning", "10min", "live"]) {
+      await publishScheduled({ ...args, body: { ...args.body, type } });
+      await publishScheduled({ ...args, body: { ...args.body, type } });
+    }
+    assert.equal(new Set(ids).size, 4);
+    for (let i = 0; i < ids.length; i += 2) assert.equal(ids[i], ids[i + 1]);
+    await publishScheduled({ ...args, body: { leadId: "another-lead", type: "live" } });
+    await publishScheduled({ ...args, body: { ...args.body, type: "live" }, notBeforeEpochSeconds: due + 1 });
+    assert.equal(new Set(ids).size, 6);
+  } finally { state.restore(); }
+});

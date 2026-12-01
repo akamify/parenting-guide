@@ -1,4 +1,5 @@
 // src/app/lib/qstash.js
+import { createHash } from "node:crypto";
 import { Receiver } from "@upstash/qstash";
 import { getQstashBaseUrl, normalizeQstashOrigin, requireQstashValue } from "./qstashConfig";
 import { describeError, safeDiagnosticText } from "./diagnostics";
@@ -19,13 +20,18 @@ export async function publishScheduled({ url, body, notBeforeEpochSeconds }) {
     const baseUrl = getQstashBaseUrl();
     context.baseUrl = baseUrl;
     const publishUrl = `${baseUrl}/v2/publish/${url}`;
+    // QStash rejects ':' in deduplication IDs. Hash the tuple so retries share
+    // a safe ID while different leads, reminder types and times stay distinct.
+    const deduplicationId = createHash("sha256")
+      .update(JSON.stringify([body.leadId, body.type, notBeforeEpochSeconds]))
+      .digest("hex");
     stage = "publish";
     const res = await fetch(publishUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
-        "Upstash-Deduplication-Id": `${body.leadId}:${body.type}:${notBeforeEpochSeconds}`,
+        "Upstash-Deduplication-Id": deduplicationId,
         "Upstash-Retries": "3",
         ...(notBeforeEpochSeconds > toEpochSeconds(Date.now()) && {
           "Upstash-Not-Before": String(notBeforeEpochSeconds),
