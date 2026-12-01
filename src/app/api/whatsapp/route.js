@@ -5,6 +5,7 @@ import { isWhatsAppSendingEnabled, sendConfirmation } from "../../lib/waspakamif
 import { getQstashTargetUrl, publishScheduled, toEpochSeconds } from "../../lib/qstash";
 import { formatWebinarParts, getNextWebinarDate, getUpcomingWebinarReminders, getWebinarReminderTimes } from "../../lib/webinar";
 import { checkOrigin, rateLimit, readJson, withLock } from "../../lib/requestGuard";
+import { describeError } from "../../lib/diagnostics";
 
 export async function POST(req) {
   try {
@@ -28,22 +29,31 @@ export async function POST(req) {
         try {
           await sendConfirmation({ name: normalized.name, email: normalized.email, phone10: normalized.phone, webinarMeta: { ...meta, webinarISO } });
           confirmationStatus = "yes";
-        } catch { console.error("Confirmation provider rejected request", { leadId }); }
+        } catch (error) { console.error("Confirmation provider rejected request", { leadId, error: describeError(error) }); }
+      } else {
+        console.info("WhatsApp registration notifications disabled", { leadId });
       }
       if (rowNumber) {
         try { await markCell(rowNumber, LEAD_STATUS_COLUMNS.confirmation, confirmationStatus); }
-        catch { console.error("Confirmation status update failed", { leadId }); }
+        catch (error) { console.error("Confirmation status update failed", { leadId, error: describeError(error) }); }
       }
       if (rowNumber && enabled) {
         try {
           const url = `${getQstashTargetUrl(req.url)}/api/qstash/`;
           const payload = { rowNumber, leadId, webinarISO };
           const results = await Promise.allSettled(reminders.map(async ([type, scheduledAt]) => {
-            if (scheduledAt <= Date.now()) return markCell(rowNumber, LEAD_STATUS_COLUMNS[type], "skipped");
-            return publishScheduled({ url, body: { type, ...payload }, notBeforeEpochSeconds: toEpochSeconds(scheduledAt) });
+            // If confirmation took us past the due time, enqueue immediately.
+            // deliverReminder decides whether the reminder is still timely.
+            const result = await publishScheduled({ url, body: { type, ...payload }, notBeforeEpochSeconds: toEpochSeconds(scheduledAt) });
+            console.info("WhatsApp reminder scheduled", { leadId, type, scheduledAt: new Date(scheduledAt).toISOString() });
+            return result;
           }));
-          if (results.some(result => result.status === "rejected")) console.error("Some reminders need cron recovery", { leadId });
-        } catch { console.error("Reminder scheduling needs cron recovery", { leadId }); }
+          results.forEach((result, index) => {
+            if (result.status === "rejected") console.error("WhatsApp reminder scheduling failed; cron recovery required", { leadId, type: reminders[index][0], error: describeError(result.reason) });
+          });
+        } catch (error) { console.error("Reminder scheduling needs cron recovery", { leadId, error: describeError(error) }); }
+      } else if (!rowNumber) {
+        console.error("WhatsApp reminders not scheduled", { leadId, reason: "missing-sheet-row-number" });
       }
       // The lead is saved. A notification outage must not invite duplicate registration.
       return NextResponse.json({ success: true, message: "Registration saved.", webinar: { ...meta, webinarISO } });
@@ -51,7 +61,7 @@ export async function POST(req) {
   } catch (error) {
     if (error.fieldErrors) return NextResponse.json({ success: false, message: error.message, fieldErrors: error.fieldErrors }, { status: 400 });
     if (error.status) return NextResponse.json({ success: false, message: error.message }, { status: error.status });
-    console.error("Registration service unavailable");
+    console.error("Registration service unavailable", { error: describeError(error) });
     return NextResponse.json({ success: false, message: "Registration is temporarily unavailable. Your details are still here. Please try again shortly." }, { status: 503 });
   }
 }

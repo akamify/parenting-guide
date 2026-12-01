@@ -1,5 +1,6 @@
 // src/app/lib/waspakamify.js
 import { to91 } from "./phone";
+import { safeDiagnosticText } from "./diagnostics";
 
 const WASPAKAMIFY_DEBUG = process.env.WASPAKAMIFY_DEBUG === "true";
 
@@ -62,17 +63,25 @@ async function callWaspAkamify({ campaignName, destination, variables, headerVar
     });
   }
 
-  const response = await fetch(buildCampaignSendUrl(), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-KEY": apiKey,
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(10000),
-  });
-
-  const text = await response.text();
+  const context = { campaignName, destination: maskValue(destination), variablesCount: variables.length, headerVariablesCount: headerVariables?.length || 0 };
+  const startedAt = Date.now();
+  let response;
+  let text;
+  try {
+    response = await fetch(buildCampaignSendUrl(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": apiKey,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    text = await response.text();
+  } catch (error) {
+    console.error("WhatsApp provider request failed", { ...context, durationMs: Date.now() - startedAt, name: error.name, message: safeDiagnosticText(error.message, [destination, ...variables, ...(headerVariables || [])]) });
+    throw new Error(`WhatsApp provider request failed: ${safeDiagnosticText(error.message, [destination, ...variables, ...(headerVariables || [])])}`);
+  }
   if (WASPAKAMIFY_DEBUG) console.log("WhatsApp provider HTTP status", response.status);
 
   let data = null;
@@ -82,15 +91,14 @@ async function callWaspAkamify({ campaignName, destination, variables, headerVar
     data = null;
   }
 
-  if (!response.ok) {
-    throw new Error(`WaspAkamify failed (${response.status}): ${text}`);
-  }
-
-  if (data?.success === true || data?.status === "success" || data?.status === "queued") {
+  if (response.ok && data?.success !== false && (data?.success === true || data?.status === "success" || data?.status === "queued")) {
+    console.info("WhatsApp provider accepted", { ...context, httpStatus: response.status, durationMs: Date.now() - startedAt, requestId: safeDiagnosticText(data?.requestId || data?.messageId || response.headers.get("x-request-id") || "") });
     return { status: "success", data };
   }
 
-  throw new Error("WaspAkamify failed: " + text);
+  const providerResponse = safeDiagnosticText(text, [destination, ...variables, ...(headerVariables || [])]);
+  console.error("WhatsApp provider rejected", { ...context, httpStatus: response.status, durationMs: Date.now() - startedAt, providerResponse });
+  throw Object.assign(new Error(`WaspAkamify failed (${response.status}): ${providerResponse}`), { code: "WHATSAPP_PROVIDER_REJECTED" });
 }
 
 function getConfirmationVideoUrl() {
